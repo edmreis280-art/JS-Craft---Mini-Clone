@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>JS Craft - Mini Clone</title>
+    <style>
+        body { margin: 0; overflow: hidden; font-family: 'Courier New', Courier, monospace; }
+        canvas { display: block; }
+        
+        /* UI do Jogo */
+        #crosshair {
+            position: absolute; top: 50%; left: 50%;
+            width: 20px; height: 20px;
+            border: 2px solid white; border-radius: 50%;
+            transform: translate(-50%, -50%);
+            pointer-events: none; mix-blend-mode: difference;
+        }
+
+        #hotbar {
+            position: absolute; bottom: 20px; left: 50%;
+            transform: translateX(-50%);
+            display: flex; gap: 5px; background: rgba(0,0,0,0.5);
+            padding: 5px; border: 4px solid #333;
+        }
+
+        .slot {
+            width: 50px; height: 50px; border: 4px solid #555;
+            display: flex; align-items: center; justify-content: center;
+            background-color: #888; color: white; font-weight: bold;
+        }
+
+        .slot.selected { border-color: white; background-color: #aaa; }
+
+        #instructions {
+            position: absolute; top: 10px; left: 10px;
+            color: white; background: rgba(0,0,0,0.4); padding: 10px;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="crosshair"></div>
+    <div id="instructions">
+        W,A,S,D: Andar | Espaço: Pular<br>
+        Clique Esq: Quebrar | Clique Dir: Colocar<br>
+        1-5: Selecionar Bloco
+    </div>
+    <div id="hotbar">
+        <div class="slot selected" data-block="1">1</div>
+        <div class="slot" data-block="2">2</div>
+        <div class="slot" data-block="3">3</div>
+        <div class="slot" data-block="4">4</div>
+        <div class="slot" data-block="5">5</div>
+    </div>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
+
+        // --- Configurações Iniciais ---
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x87CEEB); // Céu azul
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: false });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+
+        // --- Texturas Simuladas (Pixel Art) ---
+        const loader = new THREE.TextureLoader();
+        function createPixelTexture(color) {
+            const canvas = document.createElement('canvas');
+            canvas.width = 16; canvas.height = 16;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = color;
+            ctx.fillRect(0, 0, 16, 16);
+            ctx.fillStyle = 'rgba(0,0,0,0.1)';
+            ctx.fillRect(0, 0, 16, 2); ctx.fillRect(0, 0, 2, 16); // Sombra simples
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.magFilter = THREE.NearestFilter;
+            return tex;
+        }
+
+        const materials = {
+            1: new THREE.MeshLambertMaterial({ map: createPixelTexture('#4caf50') }), // Grama
+            2: new THREE.MeshLambertMaterial({ map: createPixelTexture('#8b4513') }), // Terra
+            3: new THREE.MeshLambertMaterial({ map: createPixelTexture('#808080') }), // Pedra
+            4: new THREE.MeshLambertMaterial({ map: createPixelTexture('#deb887') }), // Madeira
+            5: new THREE.MeshLambertMaterial({ map: createPixelTexture('#f4a460') })  // Areia
+        };
+
+        // --- Geração do Mundo (Procedural Simples) ---
+        const geometry = new THREE.BoxGeometry(1, 1, 1);
+        const blocks = [];
+        for(let x = -10; x < 10; x++) {
+            for(let z = -10; z < 10; z++) {
+                const h = Math.floor(Math.random() * 2); // Relevo básico
+                for(let y = 0; y <= h; y++) {
+                    const block = new THREE.Mesh(geometry, y === h ? materials[1] : materials[2]);
+                    block.position.set(x, y, z);
+                    scene.add(block);
+                    blocks.push(block);
+                }
+            }
+        }
+
+        // --- Iluminação ---
+        const light = new THREE.HemisphereLight(0xffffff, 0x444444, 1.2);
+        scene.add(light);
+
+        // --- Controles e Gravidade ---
+        const controls = new PointerLockControls(camera, document.body);
+        document.addEventListener('click', () => controls.lock());
+
+        let moveForward = false, moveBackward = false, moveLeft = false, moveRight = false;
+        let canJump = false, velocityY = 0;
+        const clock = new THREE.Clock();
+        let selectedBlockType = 1;
+
+        document.addEventListener('keydown', (e) => {
+            switch(e.code) {
+                case 'KeyW': moveForward = true; break;
+                case 'KeyS': moveBackward = true; break;
+                case 'KeyA': moveLeft = true; break;
+                case 'KeyD': moveRight = true; break;
+                case 'Space': if(canJump) velocityY = 0.15; canJump = false; break;
+                case 'Digit1': updateSelection(1); break;
+                case 'Digit2': updateSelection(2); break;
+                case 'Digit3': updateSelection(3); break;
+                case 'Digit4': updateSelection(4); break;
+                case 'Digit5': updateSelection(5); break;
+            }
+        });
+
+        document.addEventListener('keyup', (e) => {
+            switch(e.code) {
+                case 'KeyW': moveForward = false; break;
+                case 'KeyS': moveBackward = false; break;
+                case 'KeyA': moveLeft = false; break;
+                case 'KeyD': moveRight = false; break;
+            }
+        });
+
+        function updateSelection(id) {
+            selectedBlockType = id;
+            document.querySelectorAll('.slot').forEach(s => s.classList.remove('selected'));
+            document.querySelector(`.slot[data-block="${id}"]`).classList.add('selected');
+        }
+
+        // --- Interação (Quebrar/Colocar) ---
+        const raycaster = new THREE.Raycaster();
+        const mouse = new THREE.Vector2(0, 0);
+
+        window.addEventListener('mousedown', (e) => {
+            if (!controls.isLocked) return;
+            raycaster.setFromCamera(mouse, camera);
+            const intersects = raycaster.intersectObjects(blocks);
+
+            if (intersects.length > 0 && intersects[0].distance < 5) {
+                const intersect = intersects[0];
+                if (e.button === 0) { // Clique Esquerdo: Quebrar
+                    scene.remove(intersect.object);
+                    blocks.splice(blocks.indexOf(intersect.object), 1);
+                } else if (e.button === 2) { // Clique Direito: Colocar
+                    const pos = intersect.object.position.clone().add(intersect.face.normal);
+                    const newBlock = new THREE.Mesh(geometry, materials[selectedBlockType]);
+                    newBlock.position.copy(pos);
+                    scene.add(newBlock);
+                    blocks.push(newBlock);
+                }
+            }
+        });
+
+        // Impedir menu de contexto no clique direito
+        window.addEventListener('contextmenu', e => e.preventDefault());
+
+        // --- Loop de Animação ---
+        camera.position.y = 5;
+        function animate() {
+            requestAnimationFrame(animate);
+            const delta = clock.getDelta();
+
+            if (controls.isLocked) {
+                // Movimentação
+                const speed = 5 * delta;
+                if (moveForward) controls.moveForward(speed);
+                if (moveBackward) controls.moveForward(-speed);
+                if (moveLeft) controls.moveRight(-speed);
+                if (moveRight) controls.moveRight(speed);
+
+                // Gravidade Simples
+                velocityY -= 0.008; 
+                camera.position.y += velocityY;
+
+                if (camera.position.y < 2) {
+                    camera.position.y = 2;
+                    velocityY = 0;
+                    canJump = true;
+                }
+            }
+            renderer.render(scene, camera);
+        }
+        animate();
+
+        // Ajuste de Janela
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+    </script>
+</body>
+</html>
